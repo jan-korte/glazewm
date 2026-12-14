@@ -216,6 +216,15 @@ pub fn reapply_assigned_columns(
   config: &UserConfig,
 ) -> anyhow::Result<bool> {
   let Some(columns) = effective_columns(workspace, config)? else {
+    // The column layout no longer applies, so release its reserved
+    // top-right corner (see `Workspace::column_reserve_bottom`).
+    if workspace.has_columns() {
+      workspace.set_has_columns(false);
+      state
+        .pending_sync
+        .queue_container_to_redraw(workspace.clone());
+    }
+
     return Ok(false);
   };
 
@@ -654,7 +663,7 @@ pub fn move_window_in_columns(
 #[cfg(test)]
 mod tests {
   use uuid::Uuid;
-  use wm_common::{ColumnBias, ParsedConfig};
+  use wm_common::{ColumnBias, GapsConfig, ParsedConfig};
   use wm_platform::{Direction, Rect};
 
   use super::{
@@ -671,8 +680,8 @@ mod tests {
     models::{
       Monitor, TilingContainer, TilingWindow, WindowContainer, Workspace,
     },
-    test_utils::{mock_user_config, mock_wm_state},
-    traits::{CommonGetters, TilingSizeGetters},
+    test_utils::{mock_user_config, mock_wm_state, MOCK_MONITOR_HEIGHT},
+    traits::{CommonGetters, PositionGetters, TilingSizeGetters},
     user_config::UserConfig,
     wm_state::WmState,
   };
@@ -820,6 +829,105 @@ mod tests {
     assert!((grid.center_width().unwrap() - 0.6).abs() < 1e-3);
     assert!((grid.widths[0] - 0.2).abs() < 1e-3);
     assert!((grid.widths[2] - 0.2).abs() < 1e-3);
+  }
+
+  /// A workspace of three tiling windows with a 27% top-right reserve, on
+  /// a monitor at `bounds`. Returns the workspace and its windows.
+  fn add_reserved_workspace(
+    state: &WmState,
+    bounds: Rect,
+  ) -> (Workspace, Vec<TilingWindow>) {
+    let windows = (0..3)
+      .map(|_| TilingWindow::mock().call())
+      .collect::<Vec<_>>();
+
+    let workspace = Workspace::mock()
+      .gaps_config(GapsConfig {
+        columns_top_right_reserve: Some("27%".parse().unwrap()),
+        ..GapsConfig::default()
+      })
+      .tiling_containers(
+        windows
+          .iter()
+          .cloned()
+          .map(TilingContainer::TilingWindow)
+          .collect(),
+      )
+      .call();
+
+    let monitor = Monitor::mock()
+      .bounds(bounds.clone())
+      .working_area(bounds)
+      .workspaces(vec![workspace.clone()])
+      .call();
+
+    attach_container(
+      &monitor.into(),
+      &state.root_container.clone().into(),
+      None,
+    )
+    .unwrap();
+
+    (workspace, windows)
+  }
+
+  /// The rightmost column starts below the reserved corner on the primary
+  /// monitor (top-left at the origin) once columns are applied; the
+  /// center keeps the full height. Plain tiling and other monitors keep
+  /// no reserve.
+  #[test]
+  fn reserves_top_right_corner_above_rightmost_column() {
+    let mut state = mock_wm_state();
+    let config = mock_user_config();
+    let primary = Rect::from_xy(0, 0, 1680, MOCK_MONITOR_HEIGHT);
+    let (workspace, windows) = add_reserved_workspace(&state, primary);
+    let ids = windows.iter().map(CommonGetters::id).collect::<Vec<_>>();
+
+    let top = |window: &TilingWindow| window.to_rect().unwrap().y();
+    assert!(windows.iter().all(|window| top(window) == 0));
+
+    apply_columns(
+      &workspace,
+      "C,*",
+      0.5,
+      &ColumnBias::Right,
+      Some(ids[0]),
+      &mut state,
+      &config,
+    )
+    .unwrap();
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    let reserved = (0.27 * MOCK_MONITOR_HEIGHT as f32) as i32;
+    assert_eq!(
+      id_grid(&workspace),
+      vec![vec![ids[0]], vec![ids[1], ids[2]]]
+    );
+    assert_eq!(top(&windows[0]), 0);
+    assert_eq!(top(&windows[1]), reserved);
+    assert!(top(&windows[2]) > reserved);
+    // Stacked heights are truncated, so the bottom may fall 1px short.
+    let bottom = windows[2].to_rect().unwrap().bottom;
+    assert!((MOCK_MONITOR_HEIGHT - bottom).abs() <= 1);
+
+    let secondary = Rect::from_xy(1680, 0, 1680, MOCK_MONITOR_HEIGHT);
+    let (other, other_windows) = add_reserved_workspace(&state, secondary);
+    apply_columns(
+      &other,
+      "C,*",
+      0.5,
+      &ColumnBias::Right,
+      None,
+      &mut state,
+      &config,
+    )
+    .unwrap();
+    assert_eq!(other_windows.len(), 3);
+    assert!(other.tiling_children().all(|column| column
+      .to_rect()
+      .unwrap()
+      .y()
+      == 0));
   }
 
   /// `2,C,*` fixes the left column at two windows, centers the preferred

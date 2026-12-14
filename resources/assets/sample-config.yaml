@@ -80,6 +80,11 @@ gaps:
   # uses the accordion layout.
   accordion_padding: '30px'
 
+  # Keep the top-right corner free above the rightmost column of a
+  # column-layout workspace on the primary monitor (e.g. for an overlay).
+  # Percentages are relative to the monitor height.
+  # columns_top_right_reserve: '27%'
+
   # Gap between windows and the screen edge.
   outer_gap:
     top: '60px'

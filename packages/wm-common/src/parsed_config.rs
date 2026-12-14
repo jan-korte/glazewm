@@ -53,6 +53,11 @@ pub struct GapsConfig {
   /// How far the neighbors of the focused window peek out in the
   /// accordion layout.
   pub accordion_padding: LengthValue,
+
+  /// Height kept free above the rightmost column of a column-layout
+  /// workspace on the primary monitor, e.g. for an overlay in the
+  /// top-right corner. Percentages are relative to the monitor height.
+  pub columns_top_right_reserve: Option<LengthValue>,
 }
 
 impl Default for GapsConfig {
@@ -68,6 +73,7 @@ impl Default for GapsConfig {
       ),
       single_window_outer_gap: None,
       accordion_padding: LengthValue::from_px(30),
+      columns_top_right_reserve: None,
     }
   }
 }

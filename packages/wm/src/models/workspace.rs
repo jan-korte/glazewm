@@ -34,6 +34,7 @@ struct WorkspaceInner {
   gaps_config: GapsConfig,
   tiling_direction: TilingDirection,
   tiling_layout: TilingLayout,
+  has_columns: bool,
 }
 
 impl Workspace {
@@ -51,6 +52,7 @@ impl Workspace {
       gaps_config,
       tiling_direction,
       tiling_layout: TilingLayout::default(),
+      has_columns: false,
     };
 
     Self(Rc::new(RefCell::new(workspace)))
@@ -76,6 +78,71 @@ impl Workspace {
 
   pub fn set_gaps_config(&self, gaps_config: GapsConfig) {
     self.0.borrow_mut().gaps_config = gaps_config;
+  }
+
+  /// Whether a column layout is currently applied to the workspace.
+  pub fn has_columns(&self) -> bool {
+    self.0.borrow().has_columns
+  }
+
+  /// Marks whether a column layout is currently applied to the workspace.
+  pub fn set_has_columns(&self, has_columns: bool) {
+    self.0.borrow_mut().has_columns = has_columns;
+  }
+
+  /// Y-coordinate below which the column `column_id` must start, to keep
+  /// the `gaps.columns_top_right_reserve` corner free.
+  ///
+  /// Returns `None` unless a reserve is configured, a column layout is
+  /// applied, the workspace is on the primary monitor, and `column_id` is
+  /// the rightmost of at least two columns. Percentages are relative to
+  /// the monitor height.
+  pub fn column_reserve_bottom(
+    &self,
+    column_id: Uuid,
+  ) -> anyhow::Result<Option<i32>> {
+    let (reserve, scale_with_dpi) = {
+      let inner = self.0.borrow();
+      (
+        inner.gaps_config.columns_top_right_reserve.clone(),
+        inner.gaps_config.scale_with_dpi,
+      )
+    };
+
+    let Some(reserve) = reserve.filter(|_| self.has_columns()) else {
+      return Ok(None);
+    };
+
+    let column_ids = self
+      .tiling_children()
+      .map(|column| column.id())
+      .collect::<Vec<_>>();
+
+    if column_ids.len() < 2 || column_ids.last() != Some(&column_id) {
+      return Ok(None);
+    }
+
+    // The primary monitor is the one whose top-left corner is the origin
+    // of the virtual screen.
+    let properties = self
+      .monitor()
+      .context("Workspace has no monitor.")?
+      .native_properties();
+
+    if properties.bounds.x() != 0 || properties.bounds.y() != 0 {
+      return Ok(None);
+    }
+
+    let scale_factor = if scale_with_dpi {
+      properties.scale_factor
+    } else {
+      1.
+    };
+
+    Ok(Some(
+      properties.bounds.y()
+        + reserve.to_px(properties.bounds.height(), Some(scale_factor)),
+    ))
   }
 
   /// Effective outer gaps for this workspace.

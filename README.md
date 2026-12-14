@@ -237,6 +237,11 @@ gaps:
   # How far neighbors of the focused window peek out in the accordion
   # layout.
   accordion_padding: "30px"
+
+  # Keep the top-right corner free above the rightmost column of a
+  # column-layout workspace on the primary monitor (e.g. for an overlay).
+  # Percentages are relative to the monitor height. Off by default.
+  columns_top_right_reserve: "27%"
 ```
 
 ### Config: Workspaces

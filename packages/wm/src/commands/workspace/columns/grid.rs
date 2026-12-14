@@ -205,6 +205,8 @@ impl ColumnGrid {
       }
     }
 
+    workspace.set_has_columns(true);
+
     // One atomic redraw of the whole workspace.
     state
       .pending_sync

@@ -1,11 +1,46 @@
 use ambassador::delegatable_trait;
 use anyhow::Context;
+use uuid::Uuid;
 use wm_common::TilingDirection;
 use wm_platform::Rect;
+
+use crate::models::DirectionContainer;
 
 #[delegatable_trait]
 pub trait PositionGetters {
   fn to_rect(&self) -> anyhow::Result<Rect>;
+}
+
+/// Shrinks a tiling container's `rect` so that it starts below the
+/// top-right corner its parent workspace keeps free (see
+/// `Workspace::column_reserve_bottom`).
+///
+/// A no-op unless `parent` is a workspace and `container_id` is its
+/// rightmost column.
+pub fn apply_column_reserve(
+  parent: &DirectionContainer,
+  container_id: Uuid,
+  rect: Rect,
+) -> anyhow::Result<Rect> {
+  let DirectionContainer::Workspace(workspace) = parent else {
+    return Ok(rect);
+  };
+
+  Ok(match workspace.column_reserve_bottom(container_id)? {
+    Some(reserve_bottom) => rect_below(&rect, reserve_bottom),
+    None => rect,
+  })
+}
+
+/// The part of `rect` at or below the y-coordinate `top`, never extending
+/// past the rect's own bottom edge.
+fn rect_below(rect: &Rect, top: i32) -> Rect {
+  Rect::from_ltrb(
+    rect.left,
+    rect.top.max(top).min(rect.bottom),
+    rect.right,
+    rect.bottom,
+  )
 }
 
 /// Gets the rect of a child in a container with the accordion layout.
@@ -84,7 +119,7 @@ macro_rules! impl_position_getters_as_resizable {
         let parent_rect = parent.to_rect()?;
 
         if parent.tiling_layout() == wm_common::TilingLayout::Accordion {
-          return $crate::traits::accordion_rect(
+          let rect = $crate::traits::accordion_rect(
             &parent_rect,
             &parent.tiling_direction(),
             self.accordion_padding(match parent.tiling_direction() {
@@ -101,6 +136,12 @@ macro_rules! impl_position_getters_as_resizable {
                   .tiling_children()
                   .position(|c| c.id() == focused.id())
               }),
+          )?;
+
+          return $crate::traits::apply_column_reserve(
+            &parent,
+            self.id(),
+            rect,
           );
         }
 
@@ -160,7 +201,11 @@ macro_rules! impl_position_getters_as_resizable {
           }
         };
 
-        Ok(Rect::from_xy(x, y, width, height))
+        $crate::traits::apply_column_reserve(
+          &parent,
+          self.id(),
+          Rect::from_xy(x, y, width, height),
+        )
       }
     }
   };
@@ -169,6 +214,23 @@ macro_rules! impl_position_getters_as_resizable {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A reserve below the rect's top shrinks it from the top; one above
+  /// leaves it untouched; one past its bottom collapses it to zero height.
+  #[test]
+  fn rect_below_clamps_to_rect() {
+    let rect = Rect::from_ltrb(100, 0, 500, 1000);
+
+    assert_eq!(
+      rect_below(&rect, 270),
+      Rect::from_ltrb(100, 270, 500, 1000)
+    );
+    assert_eq!(rect_below(&rect, -50), rect);
+    assert_eq!(
+      rect_below(&rect, 2000),
+      Rect::from_ltrb(100, 1000, 500, 1000)
+    );
+  }
 
   const PARENT_WIDTH: i32 = 1000;
   const PADDING: i32 = 30;
